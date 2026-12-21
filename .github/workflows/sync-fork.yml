@@ -7,27 +7,39 @@ on:
       force:
         # Manual full-chain rebuild (nextbsd-kernel#324): toolchain, then
         # kernel and base, then kexts, contrib and userland, at the current
-        # releng/15.1 SHA. Use it when merges in a downstream repo (e.g. the
+        # CHAIN_BRANCH SHA. Use it when merges in a downstream repo (e.g. the
         # kernel) should be carried into the kexts and images; merges there
         # never start the chain themselves.
-        description: 'Rebuild the whole chain even if releng/15.1 did not move'
+        description: 'Rebuild the Continuous chain even if CHAIN_BRANCH did not move'
         type: boolean
         default: false
 
 # This is the ONLY workflow on this fork. It lives on the default branch (main)
-# because scheduled workflows only fire from the default branch, but its job
-# operates exclusively on releng/15.1. Upstream FreeBSD workflows have been
-# removed from main so nothing else runs here.
+# because scheduled workflows only fire from the default branch. Upstream
+# FreeBSD workflows have been removed from main so nothing else runs here.
+#
+# Every branch in the matrix is kept in step with upstream. Only CHAIN_BRANCH,
+# the FreeBSD branch Continuous (`main` of the NextBSD repos) is built on,
+# starts the chain when it moves; it changes together with FREEBSD_BRANCH in
+# nextbsd-toolchain, nextbsd-kernel and nextbsd-freebsd-compat (nextbsd#1034).
+# The others are only synced: Beta is built on its `beta` branches by hand,
+# never from here.
+env:
+  CHAIN_BRANCH: releng/15.1
 
 jobs:
   sync:
     runs-on: ubuntu-24.04
     permissions:
       contents: write  # required for gh repo sync (merge-upstream API)
+    strategy:
+      fail-fast: false
+      matrix:
+        branch: [releng/15.1, releng/15.2]
     steps:
       - uses: actions/checkout@v4
         with:
-          ref: releng/15.1
+          ref: ${{ matrix.branch }}
           fetch-depth: 1
 
       - name: Get current SHA
@@ -35,15 +47,15 @@ jobs:
         run: echo "sha=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
 
       - name: Sync from upstream
-        run: gh repo sync ${{ github.repository }} --branch releng/15.1
+        run: gh repo sync ${{ github.repository }} --branch ${{ matrix.branch }}
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
 
       - name: Check if changed
         id: after
         run: |
-          git fetch origin releng/15.1
-          NEW_SHA=$(git rev-parse origin/releng/15.1)
+          git fetch origin ${{ matrix.branch }}
+          NEW_SHA=$(git rev-parse origin/${{ matrix.branch }})
           echo "sha=$NEW_SHA" >> "$GITHUB_OUTPUT"
           if [ "${{ steps.before.outputs.sha }}" != "$NEW_SHA" ]; then
             echo "changed=true" >> "$GITHUB_OUTPUT"
@@ -51,14 +63,15 @@ jobs:
             echo "changed=false" >> "$GITHUB_OUTPUT"
           fi
 
-      # The chain starts only here: when releng/15.1 moved, or on a manual run
-      # with `force`. inputs.force is empty on scheduled runs.
+      # The chain starts only here, and only for CHAIN_BRANCH: when it moved,
+      # or on a manual run with `force`. inputs.force is empty on scheduled
+      # runs.
       - name: Trigger toolchain rebuild
-        if: steps.after.outputs.changed == 'true' || inputs.force
+        if: matrix.branch == env.CHAIN_BRANCH && (steps.after.outputs.changed == 'true' || inputs.force)
         run: |
           gh api repos/nextbsd/nextbsd-toolchain/dispatches \
             -f event_type=upstream-updated \
             -f "client_payload[sha]=${{ steps.after.outputs.sha }}" \
-            -f "client_payload[branch]=releng/15.1"
+            -f "client_payload[branch]=${{ matrix.branch }}"
         env:
           GH_TOKEN: ${{ secrets.DISPATCH_TOKEN }}
