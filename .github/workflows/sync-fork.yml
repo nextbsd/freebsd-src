@@ -25,7 +25,7 @@ on:
 # The others are only synced: Beta is built on its `beta` branches by hand,
 # never from here.
 env:
-  CHAIN_BRANCH: releng/15.1
+  CHAIN_BRANCH: releng/15.2
 
 jobs:
   sync:
